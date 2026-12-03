@@ -386,7 +386,7 @@ await test('a request with no system message sends no options.system at all', as
   assert.equal(seen.messages.length, 1)
 })
 
-await test('a tool result message becomes a user-role tool-result block', async () => {
+await test('a tool result message becomes a DSH tool-result message', async () => {
   let seen
   const { ctx, routes } = makeCtx(textChunks, { onStream: (options) => { seen = options } })
   mount(ctx, {})
@@ -406,10 +406,17 @@ await test('a tool result message becomes a user-role tool-result block', async 
   })
   const assistant = seen.messages.find((message) => message.role === 'assistant')
   assert.equal(assistant.content.find((block) => block.type === 'tool-call').name, 'bash')
-  const tool = seen.messages.find((message) => message.content.some((block) => block.type === 'tool-result'))
-  assert.equal(tool.role, 'user')
-  assert.equal(tool.content[0].toolCallId, 'call_1')
-  assert.equal(tool.content[0].content[0].text, 'output')
+  // 0.2.2 models a tool result as its own `tool` role carrying the raw result
+  // blocks; earlier hosts wrapped it on the user role as one `tool-result`
+  // block. The gateway calls the host's `createToolResultMessage`, so either
+  // shape is correct — what this test pins is that the call and its text
+  // arrive intact.
+  const tool = seen.messages.find((message) => message.role === 'tool'
+    || message.content.some((block) => block.type === 'tool-result'))
+  assert.ok(tool, 'the OpenAI tool role produces a DSH tool-result message')
+  assert.equal(tool.toolCallId ?? tool.content[0].toolCallId, 'call_1')
+  const resultText = tool.role === 'tool' ? tool.content[0].text : tool.content[0].content[0].text
+  assert.equal(resultText, 'output')
 })
 
 await test('an ambiguous bare model id is refused with guidance', async () => {

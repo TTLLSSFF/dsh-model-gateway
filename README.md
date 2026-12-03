@@ -21,16 +21,17 @@
 ![DSH 0.1.6-alpha.1+](https://img.shields.io/badge/DSH-0.1.6--alpha.1%2B-brightgreen.svg)
 ![DSH 0.1.7-alpha.1+](https://img.shields.io/badge/DSH-0.1.7--alpha.1%2B-brightgreen.svg)
 ![DSH 0.2.0-rc.1+](https://img.shields.io/badge/DSH-0.2.0--rc.1%2B-brightgreen.svg)
+![DSH 0.2.2-rc.5+](https://img.shields.io/badge/DSH-0.2.2--rc.5%2B-brightgreen.svg)
 
-> `0.1.2-rc.1`、`0.1.7-alpha.1+` 与 `0.2.0-rc.1+` 为本 fork 新增的支持范围，`0.1.2-rc.1` 需要下面三处修复；`0.1.1` 及更早不在声明范围内。`0.2.0` 上的设置页图标做了跨版本回退，0.1.5–0.2.0 均可正常渲染
+> `0.1.2-rc.1`、`0.1.7-alpha.1+`、`0.2.0-rc.1+` 与 `0.2.2-rc.5+` 为本 fork 新增的支持范围，`0.1.2-rc.1` 需要下面三处修复；`0.1.1` 及更早不在声明范围内。设置页图标在运行时按 `Icon*OutlineRegular` → `Icon*Outline16` 回退解析，0.2.2 沿用同一套图标名与 `settings.section` 槽位。
 
 本仓库的 `package.json` 声明：
 
 ```json
-"engines": { "dsh": "0.1.2-rc.1 || ^0.1.5-rc.2 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.1" }
+"engines": { "dsh": "0.1.2-rc.1 || ^0.1.5-rc.2 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.1 || ^0.2.2-rc.5" }
 ```
 
-六个 `@deepseek-ai/*` peer 依赖同样带上这五段范围。
+六个 `@deepseek-ai/*` peer 依赖同样带上这六段范围。
 
 ### 0.1.2-rc.1 上必须的三处修复
 
@@ -39,6 +40,13 @@
 1. **系统提示词**：`0.1.2-rc.1` 的 `@deepseek-ai/dsh-llm` 不再导出 `createSystemMessage`，`MessageSourceMap` 里也没有 `system`。原代码的顶层命名导入会直接抛 `SyntaxError`，插件**完全加载不了**。正确形状是请求级的 `options.system`（`GenerateOptions.system`），适配器会把它映射到 provider 自己的 system slot。
 2. **`Tag` 组件**：`dsh-client-ui-primitives` 在 `0.1.2-rc.1` 里不导出 `Tag`，`primitives.Tag` 是 `undefined`，渲染设置页时抛错、整个区块挂不上。改用实际存在的 `Pill`（注意它接的是 `active`，不是 `tone`）。
 3. **`connection` patch**：见上文「配置」里的说明，已删除。
+
+### 0.2.2-rc.5 上的变化
+
+- **tool 结果有了自己的 role**：0.2.2 的 `createToolResultMessage` 返回 `role: 'tool'`，content 直接是结果块；0.2.0 及更早则把它挂在 user role 的 `tool-result` 块里。网关原本就只调用这个构造函数，所以发出去的形状自动跟随宿主；测试不再把 user role 写死。
+- **schemastery 3.19 有了 `.volatile()`**：`supportsVolatile` 这个"设置服务尚未起来"时的兜底探针因此返回 true。0.2.2 的 settings 服务仍是 entry-id 模型（没有 `register`/`installSection`），首选探针与兜底探针指向同一个命名空间，实际行为不变；测试改成断言探针与当前加载的 schemastery 一致，不再写死某一代的答案。
+- `compatibility.json` 的 `dshPluginApi.version` 同步到 `0.2.2-rc.5`（惰性元数据）。
+- 其余接口逐项核对后保持不变：`GenerateOptions.system`、`ctx.llm.stream` 的 chunk 词表（`text-delta` / `reasoning-delta` / `usage`）、`llm.listModels` / `resolveModelInfo` / `registerAdapter` / `registerConfigurableProviders`、`webServer.register({ kind: 'prefix' })` 与 `webServer.port` / `host`、客户端 `slots.inject` / `register`、`locale.register` / `bind`、`connection`，以及设置页用到的 `Button` / `Modal` / `Pill` / `CodeBlock` 与 `Icon*OutlineRegular` 图标。
 
 `compatibility.json` 里的 `dshPluginApi.version` 也改了，但那是**惰性元数据**——DSH 运行时不读这个字段，真正起作用的是 `package.json` 的 `engines.dsh` 和 peer 范围。
 
@@ -562,6 +570,15 @@ http://<这台机器的局域网IP>:3081/v1
 - 请求体上限 32 MiB，超出返回 413。
 
 ## 开发
+
+仓库不带 `node_modules`，但测试要 `import` 真实的 `@deepseek-ai/*`（mock 测不出"DSH 是否接受这个形状"）。首次跑测试先把当前安装的宿主包链接进来：
+
+```sh
+npm run link-host            # 自动探测桌面安装；也可 DSH_INSTALL_DIR=... 或 node scripts/link-host.mjs <目录>
+npm test
+```
+
+链接用的是 junction/符号链接，不是拷贝，所以升级 DSH 后重跑一次 `link-host` 就会指向新版本——这也正是"适配新版本"最省事的验证方式：先让测试跑在**你机器上真实的那一代宿主**上。
 
 ```sh
 npm run check                # 语法检查（含 groups.js / adapter.js / host-compat.js）

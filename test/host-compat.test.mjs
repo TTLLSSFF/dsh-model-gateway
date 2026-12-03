@@ -46,11 +46,12 @@ await test('entryIdOf keeps a bare id and falls back without an entry', async ()
   assert.equal(entryIdOf({ fiber: { entry: { id: 'dsh-model-gateway' } } }, 'other'), 'dsh-model-gateway', 'the fallback only covers an unreachable id')
 })
 
-await test('supportsVolatile is false on this generation and true on a 0.1.7-shaped schemastery', async () => {
-  // The plugin resolves the host-pinned schemastery; on 0.1.5 that is 3.18.x,
-  // whose schemas have no `.volatile`. A false here is what keeps the legacy
-  // path selected while the settings service is still starting.
-  assert.equal(supportsVolatile(Schema), false)
+await test('supportsVolatile mirrors the loaded schemastery generation', async () => {
+  // The probe must answer for whatever schemastery this host pins: 3.19 (dsh
+  // 0.2.2) has `.volatile`, 3.18 (0.1.5) does not. Asserting against the
+  // module itself keeps this test meaningful on both, instead of pinning one
+  // generation's answer as if it were the only one.
+  assert.equal(supportsVolatile(Schema), typeof Schema.boolean().volatile === 'function')
   assert.equal(supportsVolatile({ boolean: () => ({ volatile: () => {} }) }), true)
   // A probe must never be the thing that takes the plugin down.
   assert.equal(supportsVolatile({ boolean: () => { throw new Error('boom') } }), false)
