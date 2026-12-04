@@ -368,6 +368,22 @@ await test('the count input is hidden for a plain sequential group', async () =>
   assert.ok(!texts.includes('retryTimes'), 'no retry input for a sequential group')
 })
 
+await test('every key-management string exists in both locales', async () => {
+  // A key present in one dictionary only renders as `undefined` for the other
+  // locale — a visible bug in the page, and one the structural assertions above
+  // cannot see because they render with a stub `t`.
+  const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'client.js'), 'utf8')
+  const expected = [
+    'showKey', 'hideKey', 'notRevealable', 'groupsFor',
+    'customKeyLabel', 'customKeyPlaceholder',
+    'keyGroupsTitle', 'keyGroupsDesc', 'keyGroupsPlaceholder', 'save',
+  ]
+  for (const key of expected) {
+    const occurrences = source.split(`\t\t\t${key}:`).length - 1
+    assert.equal(occurrences, 2, `${key} appears ${occurrences} time(s); it needs one per locale`)
+  }
+})
+
 if (failures > 0) {
   console.log(`\n${failures} failing`)
   process.exitCode = 1
