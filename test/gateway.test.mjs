@@ -960,6 +960,49 @@ await test('no LAN listener is started when lanPort is unset', async () => {
   )
 })
 
+await test('`port` is the same listener as `lanPort`, spelled for a local URL', async () => {
+  const { ctx, settingsRoutes, disposers } = makeCtx(textChunks)
+  mount(ctx, { port: 0, host: '127.0.0.1' })
+  try {
+    // Binding is asynchronous: `listen` reports success from its callback, so
+    // reading the status once can land before the socket is up.
+    let status
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      status = await callSettings(settingsRoutes, 'status')
+      if (status.value.lan?.listening === true) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.notEqual(status.value.lan, null, 'a custom port starts the standalone listener')
+    assert.equal(status.value.lan.listening, true)
+    assert.equal(status.value.lan.host, '127.0.0.1')
+    // `port: 0` asks the OS for a free port, so the real one is only known
+    // after binding — a zero here would mean the socket never came up.
+    assert.ok(status.value.lan.port > 0, 'the bound port is reported')
+  } finally {
+    for (const dispose of disposers) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+})
+
+await test('`port` wins over `lanPort` when both are given', async () => {
+  const { ctx, settingsRoutes, disposers } = makeCtx(textChunks)
+  mount(ctx, { port: 0, lanPort: 65000, host: '127.0.0.1' })
+  try {
+    const status = await callSettings(settingsRoutes, 'status')
+    // 65000 is a plausible-but-taken-or-not port; what matters is that the
+    // OS-assigned value won, which it can only have done through `port`.
+    assert.notEqual(status.value.lan.port, 65000)
+  } finally {
+    for (const dispose of disposers) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+})
+
+await test('an out-of-range port is rejected at load time', () => {
+  const { ctx } = makeCtx(textChunks)
+  assert.throws(() => mount(ctx, { port: 70000 }), /port/)
+})
+
 await test('an out-of-range lanPort is rejected at load time', () => {
   const { ctx } = makeCtx(textChunks)
   assert.throws(() => mount(ctx, { lanPort: 70000 }), /lanPort/)
