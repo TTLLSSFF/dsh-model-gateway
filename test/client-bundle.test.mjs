@@ -121,10 +121,10 @@ const STATUS = {
  * The indices are positional (see the header): phase, status, error, then the
  * key-dialog cells, then groups, groupModels, stats, and the group-dialog cells.
  */
-function render({ groups, stats, dialog, history } = {}) {
+function render({ groups, stats, dialog, history, status } = {}) {
   const { captured, states, resetHooks } = loadComponent()
   states[0] = 'idle'
-  states[1] = STATUS
+  states[1] = status ? Object.assign({}, STATUS, status) : STATUS
   states[2] = undefined
   states[10] = groups ?? []
   states[11] = [{ id: 'codebuddy_glm-5.2', name: 'GLM', provider: 'codebuddy' }]
@@ -382,6 +382,34 @@ await test('every key-management string exists in both locales', async () => {
     const occurrences = source.split(`\t\t\t${key}:`).length - 1
     assert.equal(occurrences, 2, `${key} appears ${occurrences} time(s); it needs one per locale`)
   }
+})
+
+await test('a revealable key row offers show and group controls', async () => {
+  // 之前这些分支从没被执行过：渲染测试一直传空密钥列表，新加的显示/分组控件
+  // 即使写错了也不会有一条断言变红。
+  const texts = textsOf(render({ status: { keys: [
+    { id: 'k1', label: 'laptop', masked: 'sk-dshgw-abcd…wxyz', key: 'sk-dshgw-a-full-value-0001', revealable: true, groups: ['fast'], createdAt: 1 },
+  ] } }))
+  assert.ok(texts.includes('laptop'), 'the label renders')
+  assert.ok(texts.includes('showKey'), 'a reveal control is present')
+  assert.ok(texts.includes('groupsFor'), 'a group control is present')
+  assert.ok(texts.includes('· fast'), 'its allowlist is shown')
+})
+
+await test('an older key row states that it cannot be revealed', async () => {
+  const texts = textsOf(render({ status: { keys: [
+    { id: 'k2', label: 'legacy', masked: 'sk-dshgw-leg…alue', key: undefined, revealable: false, groups: [], createdAt: 1 },
+  ] } }))
+  assert.ok(texts.includes('notRevealable'), 'the record says so instead of showing a blank field')
+  assert.equal(texts.includes('showKey'), false, 'no reveal control for a record that has no plaintext')
+})
+
+await test('an unrestricted key shows no allowlist chip', async () => {
+  const texts = textsOf(render({ status: { keys: [
+    { id: 'k3', label: 'open', masked: 'sk-dshgw-ope…alue', key: 'sk-dshgw-open-value-000001', revealable: true, groups: [], createdAt: 1 },
+  ] } }))
+  assert.ok(texts.includes('showKey'))
+  assert.equal(texts.some((t) => typeof t === 'string' && t.startsWith('· ')), false, 'no chip when nothing is restricted')
 })
 
 if (failures > 0) {
