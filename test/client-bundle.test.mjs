@@ -121,7 +121,7 @@ const STATUS = {
  * The indices are positional (see the header): phase, status, error, then the
  * key-dialog cells, then groups, groupModels, stats, and the group-dialog cells.
  */
-function render({ groups, stats, dialog, history, status } = {}) {
+function render({ groups, stats, dialog, history, status, overrides } = {}) {
   const { captured, states, resetHooks } = loadComponent()
   states[0] = 'idle'
   states[1] = status ? Object.assign({}, STATUS, status) : STATUS
@@ -410,6 +410,25 @@ await test('an unrestricted key shows no allowlist chip', async () => {
   ] } }))
   assert.ok(texts.includes('showKey'))
   assert.equal(texts.some((t) => typeof t === 'string' && t.startsWith('· ')), false, 'no chip when nothing is restricted')
+})
+
+await test('the create dialog offers a custom key value field', async () => {
+  // creating 是 hook #3；这条分支平时不打开，之前从没被渲染过
+  // Modal 的标题/说明是 props 不是 children，textsOf 收不到，因此在整棵树里找
+  const dump = JSON.stringify(render({ overrides: { 3: true } }))
+  assert.ok(dump.includes('createTitle'), 'the dialog opens')
+  assert.ok(dump.includes('customKeyLabel'), 'it offers a custom value field')
+  assert.ok(dump.includes('customKeyPlaceholder'), 'with guidance on the constraints')
+})
+
+await test('the group editor dialog opens with its own copy', async () => {
+  // keyGroupTarget 是 hook #30、keyGroupDraft 是 #31
+  const dump = JSON.stringify(render({
+    overrides: { 30: { id: 'k1', label: 'laptop', masked: 'sk-dshgw-abcd…wxyz' }, 31: 'fast' },
+  }))
+  assert.ok(dump.includes('keyGroupsTitle'), 'the editor opens')
+  assert.ok(dump.includes('keyGroupsDesc'), 'and explains what the restriction does')
+  assert.ok(dump.includes('keyGroupsPlaceholder'), 'with its own placeholder')
 })
 
 if (failures > 0) {
