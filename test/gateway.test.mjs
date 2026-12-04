@@ -1030,6 +1030,37 @@ await test('`port` wins over `lanPort` when both are given', async () => {
   }
 })
 
+await test('a pinned port that is already taken is reported, not thrown', async () => {
+  // 固定端口把一个只会在运维时出现的场景变成常态：端口被别人占了。
+  // 插件不能因此崩掉——它还要在 DSH 的 Web 端口上继续服务。
+  const first = makeCtx(textChunks)
+  mount(first.ctx, { port: 0, host: '127.0.0.1' })
+  let second
+  try {
+    const taken = await waitForLan(first.settingsRoutes)
+    const occupied = taken.lan.port
+    second = makeCtx(textChunks)
+    // 不抛异常本身就是第一条断言：mount 里抛会连带把宿主带崩。
+    mount(second.ctx, { port: occupied, host: '127.0.0.1' })
+    let status
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      status = await callSettings(second.settingsRoutes, 'status')
+      if (status.value.lan?.error) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    assert.equal(status.value.lan.listening, false, 'the second listener is not listening')
+    assert.match(String(status.value.lan.error), /EADDRINUSE|in use/i, 'the reason is reported')
+
+    // 第一个监听必须还在正常服务
+    const still = await fetch('http://127.0.0.1:' + occupied + '/v1/models')
+    assert.equal(still.status, 200, 'the original listener is unaffected')
+  } finally {
+    for (const dispose of (second ? second.disposers : [])) dispose()
+    for (const dispose of first.disposers) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  }
+})
+
 await test('an out-of-range port is rejected at load time', () => {
   const { ctx } = makeCtx(textChunks)
   assert.throws(() => mount(ctx, { port: 70000 }), /port/)
