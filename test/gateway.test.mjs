@@ -263,6 +263,87 @@ await test('POST /v1/chat/completions (non-streaming) returns a chat.completion'
   })
 })
 
+await test('POST /v1/responses answers the Responses shape', async () => {
+  const { ctx, routes } = makeCtx(textChunks)
+  mount(ctx, {})
+  await withServer(routes, async (base) => {
+    const res = await fetch(`${base}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash', input: 'hi', instructions: 'be brief' }),
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.object, 'response')
+    assert.equal(body.status, 'completed')
+    assert.match(body.id, /^resp_/)
+    assert.equal(body.output[0].type, 'message')
+    assert.equal(body.output[0].role, 'assistant')
+    assert.equal(body.output[0].content[0].type, 'output_text')
+    assert.equal(body.output_text, 'Hello, world')
+    // The Responses usage names differ from chat's, and both must be present.
+    assert.equal(body.usage.output_tokens, 3)
+    assert.equal(body.usage.total_tokens, 13)
+  })
+})
+
+await test('a Responses input list is translated into chat messages', async () => {
+  let seen
+  const { ctx, routes } = makeCtx(textChunks, { onStream: (options) => { seen = options } })
+  mount(ctx, {})
+  await withServer(routes, async (base) => {
+    const res = await fetch(`${base}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'deepseek-v4.1-flash',
+        input: [
+          { role: 'user', content: [{ type: 'input_text', text: 'hello there' }] },
+        ],
+      }),
+    })
+    assert.equal(res.status, 200)
+  })
+  // `input_text` becomes a chat text part. The exact message shape is DSH's
+  // (content is normalised into parts downstream), so the assertion is on the
+  // semantics: one user turn carrying that text, and no role leaking from the
+  // Responses spelling.
+  assert.equal(seen.messages.length, 1)
+  assert.equal(seen.messages[0].role, 'user')
+  assert.equal(JSON.stringify(seen.messages[0]).includes('hello there'), true)
+})
+
+await test('Responses instructions become the request-level system prompt', async () => {
+  let seen
+  const { ctx, routes } = makeCtx(textChunks, { onStream: (options) => { seen = options } })
+  mount(ctx, {})
+  await withServer(routes, async (base) => {
+    const res = await fetch(`${base}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash', input: 'hi', instructions: 'be terse' }),
+    })
+    assert.equal(res.status, 200)
+  })
+  // Same placement rule as a chat `system` message: request-level, not a member
+  // of the message array.
+  assert.equal(seen.system, 'be terse')
+  assert.equal(seen.messages.length, 1)
+})
+
+await test('an empty Responses input is still refused as an empty message list', async () => {
+  const { ctx, routes } = makeCtx(textChunks)
+  mount(ctx, {})
+  await withServer(routes, async (base) => {
+    const res = await fetch(`${base}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'deepseek-v4.1-flash', input: [] }),
+    })
+    assert.equal(res.status, 400)
+  })
+})
+
 await test('streaming emits SSE deltas terminating in [DONE]', async () => {
   const { ctx, routes } = makeCtx(textChunks)
   mount(ctx, {})
@@ -733,7 +814,8 @@ await test('the settings RPC channel creates, lists, and revokes keys', async ()
   const after = await callSettings(settingsRoutes, 'status')
   assert.equal(after.value.authRequired, true, 'a stored key turns auth on')
   assert.equal(after.value.keys.length, 1)
-  assert.equal('key' in after.value.keys[0], false, 'status must never return a plaintext key')
+  assert.equal(after.value.keys[0].key, created.value.key, 'status returns the key so it can be viewed again')
+  assert.equal(after.value.keys[0].revealable, true)
   assert.equal('hash' in after.value.keys[0], false, 'status must never return a hash')
 
   // A key minted from the settings page must actually authenticate /v1 calls.

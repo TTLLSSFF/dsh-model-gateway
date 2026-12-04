@@ -116,6 +116,14 @@ curl http://127.0.0.1:3080/v1/chat/completions \
 | --- | --- | --- |
 | `GET` | `/v1/models` | 列出所有已注册 provider 的模型，以及你的模型分组 |
 | `POST` | `/v1/chat/completions` | 对话，支持 `stream: true` |
+| `POST` | `/v1/responses` | OpenAI Responses API（`input` + `instructions`），内部复用对话链路 |
+| `POST` | `/v1/images/generations` | 生图，转发到 provider 自己的生图接口 |
+| `POST` | `/v1/video/generations` | 提交生视频任务，返回 `task_id` |
+| `GET` | `/v1/video/generations/<task_id>` | 轮询生视频任务，`output_text`/`url` 直接可用 |
+
+`/v1/responses` 是**同一套路由的另一种说法**，不是第二条实现：`input`（字符串或消息数组）与 `instructions` 会被翻译成对话请求，答复再翻译回 Responses 结构（`output[].content[].output_text` + `output_text` + `usage`）。因此分组故障转移、重试、用量统计、密钥分组限制在两条端点上完全一致。`stream` 参数接受但不生效——Responses 的事件流是另一套契约，没有实现就不假装实现。
+
+`/v1/images/generations` 与 `/v1/video/generations` 只认 `<provider>_<model>` 形式（例如 `yyyy-i_gpt-image-2.6-sunburst`、`yyyy-v_doubao-seedance-2-0-mini-260615`）：生图生视频的上游分组是凭证隔离的，用错分组的 key 会得到一句 `model_not_found`，看起来像"模型不存在"，实际是"你走错了门"。
 
 请求体与 OpenAI Chat Completions 一致：`model`、`messages`、`stream`、`tools`、`tool_choice`、`temperature`、`max_tokens`、`stop`、`reasoning_effort`。支持 `role: "tool"` 的工具结果回传、assistant 的 `tool_calls` 回放、以及 `image_url` 图片输入（data URL 或远程 URL）。
 
@@ -437,10 +445,26 @@ use a namespaced id such as codebuddy_deepseek-v4-flash, deepseek-official_deeps
 
 ### 密钥是怎么处理的
 
-- 服务端只保存 **SHA-256 哈希**，明文只在创建弹窗里显示一次，关掉就再也拿不回来——丢了就删掉重建。
-- 列表里显示的是 `sk-dshgw-abcd…wxyz` 这种可辨认的掩码，不能用来调用。
-- 密钥文件默认在 `~/.dsh/model-relay-keys.json`，权限 `0600`；**权限被放宽的文件会被当作不存在**，不会被信任。
+- 每条密钥都存两份：**SHA-256 哈希**（校验用）和**明文**（设置页"再看一次"用）。明文是设置页能重复显示密钥的原因，也是密钥文件必须 `0600` 的原因——泄露这个文件等于泄露可用的密钥。
+- 列表里显示 `sk-dshgw-abcd…wxyz` 这种掩码，同时提供"显示/复制"取回明文。
+- 明文只在启用了保留的记录上才有：早于这个能力创建的记录会显示"不可再次查看"，而不是一个空字符串——**空字符串看起来像渲染坏了，说清楚才是准确的**。这类记录的哈希照旧可用于校验。
+- 密钥文件默认在 `~/.dsh/model-relay-keys.json`，权限 `0600`；**权限被放宽的文件会被当作不存在**，不会被信任（Windows 没有 POSIX 权限位，这一检查在 win32 上跳过）。
 - 写入是原子替换 + 串行化队列，连续创建多个密钥不会互相覆盖。
+
+### 自定义密钥值
+
+创建密钥时可以自己填值，而不是让网关随机生成。适合"别的工具已经把这个 key 写在配置里了"的场景。
+
+两条约束：至少 16 个字符；不能和已有密钥重复。重复之所以要拒绝，是因为两条记录会同时应答同一个值，**分组限制就变得有歧义了**——到底按哪条记录的允许分组算。
+
+### 限制密钥能调用的分组
+
+每条密钥可以带一份分组白名单。填了之后：
+
+- 这个密钥**只能**通过白名单里的分组调用模型，直接写 `<provider>_<model>` 会被拒绝（`403 model_not_allowed`），因为绕过分组就等于绕过了这份切片。
+- `GET /v1/models` 只列它够得着的分组，不列够不着的。
+- 生图/生视频路由同样拒绝：媒体接口本来就不接受分组名（分组是对话的候选列表，没有生图生视频接口），所以受限密钥在媒体接口上一定拿不到东西。
+- 白名单为空 = 不限制（常见情况）。要求写一个显式的通配符才能"不限"，等于让误锁只差一个键。
 
 ### 一个安全限制
 
@@ -492,10 +516,14 @@ http://<这台机器的局域网IP>:3081/v1
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `lanPort` | `false` | `false` 关闭；端口号开启独立监听；`0` 让系统分配一个空闲端口 |
-| `lanHost` | `0.0.0.0` | 监听地址。只想给某一个网卡用时填该网卡的 IP |
+| `port` | 不设置 | **自定义端口**：填端口号就多开一个独立监听，服务同一套 `/v1` 接口；填 `0` 让系统分配 |
+| `host` | `0.0.0.0` | 上面那个监听的绑定地址。只给本机用就填 `127.0.0.1` |
+| `lanPort` | `false` | `port` 的旧名字，两者配的是同一个监听；同时存在时 `port` 优先 |
+| `lanHost` | `0.0.0.0` | `host` 的旧名字 |
 
-`lanPort` 是整数（0–65535）或 `false`，其他值会在加载时直接报错，而不是等到运行时才发现。
+`port`（或 `lanPort`）是整数（0–65535）或 `false`，其他值会在加载时直接报错，而不是等到运行时才发现。
+
+自定义端口的意义是把网关固定在一个稳定地址上（例如 `http://127.0.0.1:59500/v1`）：DSH Web 端口的路径会被前置反向代理改写、流式响应也会被它截断，而独立监听没有这些中间层。
 
 ### 防火墙
 

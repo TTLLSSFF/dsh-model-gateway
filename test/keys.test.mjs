@@ -47,7 +47,7 @@ await test('maskApiKey keeps a recognizable head and tail but not the middle', (
   assert.equal(masked.includes(key.slice(14, -4)), false)
 })
 
-await test('create returns the plaintext once and persists only its hash', async () => {
+await test('create returns the plaintext and persists it for later reveal', async () => {
   await withStore(async (file) => {
     const store = new GatewayKeyStore({ file })
     const created = await store.create('laptop')
@@ -56,7 +56,9 @@ await test('create returns the plaintext once and persists only its hash', async
     assert.equal(created.record.masked, maskApiKey(created.key))
 
     const raw = await readFile(file, 'utf8')
-    assert.equal(raw.includes(created.key), false, 'the plaintext key must never reach disk')
+    // The plaintext is kept so the settings page can show the key again; the
+    // store is written 0600 precisely because it now holds a usable secret.
+    assert.equal(raw.includes(created.key), true, 'the plaintext is retained for reveal')
     assert.equal(raw.includes(hashApiKey(created.key)), true, 'the hash must be stored')
   })
 })
@@ -101,7 +103,7 @@ await test('keys survive a reload from disk', async () => {
   })
 })
 
-await test('list never exposes a hash and is newest-first', async () => {
+await test('list exposes the revealable key but never a hash, newest-first', async () => {
   await withStore(async (file) => {
     const store = new GatewayKeyStore({ file })
     await store.create('first')
@@ -110,9 +112,26 @@ await test('list never exposes a hash and is newest-first', async () => {
     const listed = await store.list()
     assert.deepEqual(listed.map((entry) => entry.label), ['second', 'first'])
     for (const entry of listed) {
+      // The hash stays out of every listing: it is the one field whose
+      // disclosure would let an attacker verify guesses offline.
       assert.equal('hash' in entry, false)
-      assert.equal('key' in entry, false)
+      assert.equal(entry.revealable, true)
+      assert.match(entry.key, /^sk-dshgw-/)
     }
+  })
+})
+
+await test('a key created without plaintext retention reports itself as unrevealable', async () => {
+  await withStore(async (file) => {
+    // Simulates a store written before plaintext retention existed.
+    const legacy = { version: 1, keys: [{ id: 'old', hash: hashApiKey('sk-dshgw-legacy-value'), masked: 'sk-dshgw-lega…alue', label: 'old', createdAt: 1 }], locked: true }
+    await writeFile(file, `${JSON.stringify(legacy, null, 2)}\n`, { mode: 0o600 })
+    const store = new GatewayKeyStore({ file })
+    const [entry] = await store.list()
+    assert.equal(entry.revealable, false)
+    assert.equal(entry.key, undefined)
+    // It still authenticates: the hash is what verification uses.
+    assert.equal(await store.verify('sk-dshgw-legacy-value'), true)
   })
 })
 
@@ -257,6 +276,63 @@ await test('an explicit store path never falls back to the shared legacy file', 
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+await test('a custom key value is stored verbatim and resolves to its record', async () => {
+  await withStore(async (file) => {
+    const store = new GatewayKeyStore({ file })
+    const created = await store.create('pinned', { key: 'sk-dshgw-my-own-value-0001', groups: ['fast'] })
+    assert.equal(created.key, 'sk-dshgw-my-own-value-0001')
+    assert.deepEqual(created.record.groups, ['fast'])
+    const found = await store.findByKey('sk-dshgw-my-own-value-0001')
+    assert.equal(found.id, created.record.id)
+    assert.deepEqual(found.groups, ['fast'])
+  })
+})
+
+await test('a custom key is refused when it is too short or already taken', async () => {
+  await withStore(async (file) => {
+    const store = new GatewayKeyStore({ file })
+    await assert.rejects(() => store.create('short', { key: 'tiny' }), /at least 16/)
+    await store.create('first', { key: 'sk-dshgw-duplicate-value-0001' })
+    // Two records answering the same value would make the allowlist ambiguous,
+    // so the second one is refused rather than silently shadowed.
+    await assert.rejects(() => store.create('second', { key: 'sk-dshgw-duplicate-value-0001' }), /already in use/)
+  })
+})
+
+await test('findByKey reports the allowlist, and an unknown value resolves to nothing', async () => {
+  await withStore(async (file) => {
+    const store = new GatewayKeyStore({ file })
+    assert.equal(await store.findByKey('nope'), undefined)
+    const created = await store.create('plain')
+    // No groups means unrestricted, reported as an empty list rather than null.
+    assert.deepEqual((await store.findByKey(created.key)).groups, [])
+  })
+})
+
+await test('setGroups replaces the allowlist and de-duplicates it', async () => {
+  await withStore(async (file) => {
+    const store = new GatewayKeyStore({ file })
+    const created = await store.create('scoped')
+    const updated = await store.setGroups(created.record.id, ['a', 'b', 'a', '  '])
+    assert.deepEqual(updated.groups, ['a', 'b'])
+    assert.deepEqual((await store.findByKey(created.key)).groups, ['a', 'b'])
+    // An empty list clears the restriction, which is what "every group" means.
+    assert.deepEqual((await store.setGroups(created.record.id, [])).groups, [])
+    assert.equal(await store.setGroups('missing-id', ['a']), undefined)
+  })
+})
+
+await test('a hash is never returned by list or findByKey', async () => {
+  await withStore(async (file) => {
+    const store = new GatewayKeyStore({ file })
+    const created = await store.create('hidden-hash')
+    const [entry] = await store.list()
+    assert.equal('hash' in entry, false)
+    const found = await store.findByKey(created.key)
+    assert.equal('hash' in found, false)
+  })
 })
 
 console.log(failures === 0 ? '\nAll key store tests passed.' : `\n${failures} test(s) failed.`)
