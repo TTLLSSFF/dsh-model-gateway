@@ -795,6 +795,38 @@ await test('the settings status reports the real listening port for direct calls
   assert.equal(status.value.bindHost, '127.0.0.1')
 })
 
+await test('the settings RPC pins a custom key value and scopes it to groups', async () => {
+  const { ctx, routes, settingsRoutes } = makeCtx(textChunks)
+  mount(ctx, {})
+  const created = await callSettings(settingsRoutes, 'createKey', {
+    label: 'pinned',
+    key: 'sk-dshgw-a-caller-chosen-value-01',
+    groups: ['fast'],
+  })
+  assert.equal(created.ok, true)
+  assert.equal(created.value.key, 'sk-dshgw-a-caller-chosen-value-01')
+  assert.deepEqual(created.value.groups, ['fast'])
+
+  // The listing is where "view it again" comes from, so the value must survive.
+  const listed = await callSettings(settingsRoutes, 'status')
+  const row = listed.value.keys.find((entry) => entry.id === created.value.id)
+  assert.equal(row.key, 'sk-dshgw-a-caller-chosen-value-01')
+  assert.deepEqual(row.groups, ['fast'])
+
+  const changed = await callSettings(settingsRoutes, 'setKeyGroups', { id: created.value.id, groups: ['fast', 'cheap'] })
+  assert.equal(changed.ok, true)
+  assert.deepEqual(changed.value.groups, ['fast', 'cheap'])
+
+  // An unknown id is a reported failure, not a silent success.
+  const missing = await callSettings(settingsRoutes, 'setKeyGroups', { id: 'nope', groups: ['x'] })
+  assert.equal(missing.ok, false)
+
+  // A duplicate value must be refused rather than shadowed: two records
+  // answering the same key would make the allowlist ambiguous.
+  const duplicate = await callSettings(settingsRoutes, 'createKey', { label: 'dup', key: 'sk-dshgw-a-caller-chosen-value-01' })
+  assert.equal(duplicate.ok, false)
+})
+
 await test('the settings RPC channel creates, lists, and revokes keys', async () => {
   const { ctx, routes, settingsRoutes } = makeCtx(textChunks)
   mount(ctx, {})
