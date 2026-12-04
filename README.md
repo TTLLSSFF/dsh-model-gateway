@@ -129,6 +129,18 @@ curl http://127.0.0.1:3080/v1/chat/completions \
 
 流式响应是标准 SSE，以 `data: [DONE]` 结束。
 
+## 一条命令实机验收
+
+单元测试验的是代码路径，这个脚本验的是**跑着的那个进程**——端口、密钥、响应形状都是真实 HTTP 调用。
+
+```bash
+node scripts/verify-live.mjs --key=sk-dshgw-xxxx        # 不消耗额度：鉴权、模型列表、对话、Responses
+node scripts/verify-live.mjs --key=... --media          # 加测生图/生视频（会消耗额度）
+node scripts/verify-live.mjs --key=... --base=http://127.0.0.1:59500
+```
+
+它打的地址和你自己的代码打的是同一个。生图/生视频默认跳过，因为它们真的花钱；加 `--media` 才跑。退出码 0 表示全通过。
+
 ## 模型分组
 
 **分组 = 一组模型的候选列表 + 一套调度方式。** 给这组模型起个名字，之后用这个名字调用，网关按调度方式决定先试谁，**第一个能应答的就被采用**。
