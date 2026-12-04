@@ -35,6 +35,7 @@ const SUITES = [
   'registration.test.mjs',
   'host-compat.test.mjs',
   'failure-code.test.mjs',
+  'media-relay.test.mjs',
   'verify-table.mjs',
   'client-id.test.mjs',
   'client-id-negative.test.mjs',

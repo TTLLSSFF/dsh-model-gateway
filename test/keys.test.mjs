@@ -62,6 +62,13 @@ await test('create returns the plaintext once and persists only its hash', async
 })
 
 await test('the store file is written owner-only', async () => {
+  // NTFS has no POSIX mode: `chmod` 0600 is accepted and ignored, and `stat`
+  // reports a synthetic value. The store itself skips the mode check on
+  // win32 (see isTrustworthy), so the property can only be observed here.
+  if (process.platform === 'win32') {
+    console.log('       (skipped on win32: no POSIX mode)')
+    return
+  }
   await withStore(async (file) => {
     const store = new GatewayKeyStore({ file })
     await store.create('perm')
@@ -182,6 +189,13 @@ await test('a corrupt store degrades to empty instead of throwing', async () => 
 })
 
 await test('a world-readable store is treated as absent until rewritten', async () => {
+  // Same platform caveat as above: the "world-readable" verdict comes from the
+  // POSIX mode, and the store deliberately treats every win32 file as trusted
+  // because there is no such mode to read.
+  if (process.platform === 'win32') {
+    console.log('       (skipped on win32: no POSIX mode)')
+    return
+  }
   await withStore(async (file) => {
     const seeded = new GatewayKeyStore({ file })
     const created = await seeded.create('insecure')

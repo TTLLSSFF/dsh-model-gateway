@@ -909,7 +909,10 @@ await test('the LAN status lists only reachable addresses, never virtual bridges
       assert.equal(entry.address.startsWith('127.'), false, 'loopback must not be listed')
     }
     // When the host has a default route, that interface must lead the list.
-    if (addresses.length > 1) {
+    // The default route is read from the kernel's own table, which only exists
+    // on Linux; Windows and macOS keep it elsewhere, so the ordering claim is
+    // checked where it can actually be observed instead of failing the suite.
+    if (process.platform === 'linux' && addresses.length > 1) {
       const table = readFileSync('/proc/net/route', 'utf8').split('\n')
       const defaultIface = table.slice(1)
         .map((line) => line.trim().split(/\s+/))

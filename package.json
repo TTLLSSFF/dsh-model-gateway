@@ -83,7 +83,7 @@
   },
   "scripts": {
     "link-host": "node scripts/link-host.mjs",
-    "check": "node --check lib/index.js && node --check lib/host-compat.js && node --check lib/keys.js && node --check lib/groups.js && node --check lib/strategy.js && node --check lib/stats.js && node --check lib/adapter.js && node --check lib/stats-store.js && node --check lib/client.js",
+    "check": "node --check lib/index.js && node --check lib/media-relay.js && node --check lib/gateway-error.js && node --check lib/host-compat.js && node --check lib/keys.js && node --check lib/groups.js && node --check lib/strategy.js && node --check lib/stats.js && node --check lib/adapter.js && node --check lib/stats-store.js && node --check lib/client.js",
     "test": "node test/run.mjs"
   }
 }
